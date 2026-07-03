@@ -1,7 +1,15 @@
 "use client"
 
-import LoginPage from "@/components/auth/LoginPage"
+import { useEffect } from "react"
+import { useRouter } from "next/navigation"
 
 export default function Page() {
-  return <LoginPage />
+  const router = useRouter()
+
+  useEffect(() => {
+    // Auth temporarily disconnected - redirect to home
+    router.replace("/")
+  }, [router])
+
+  return null
 }

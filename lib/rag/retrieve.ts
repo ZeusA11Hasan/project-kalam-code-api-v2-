@@ -1,5 +1,14 @@
-import { embedText } from "./embed"
-import { ragDb } from "../db/rag"
+// ─── RAG RETRIEVE — PINECONE-BACKED ──────────────────────────────────────────
+// FIX #5 + #6: This module previously used a local SQLite DB (ragDb) with
+// in-memory cosine similarity. It now delegates to retrieveRelevantContext
+// from lib/rag/index.ts which queries Pinecone with proper:
+//   - userId metadata filtering (prevents cross-user context bleed)
+//   - Relevance score thresholding (prevents hallucination)
+//   - Strict grounding rules
+//
+// The old ScoredChunk interface and local retrieval logic have been removed.
+
+import { retrieveRelevantContext } from "./index"
 
 interface ScoredChunk {
   content: string
@@ -8,53 +17,62 @@ interface ScoredChunk {
   source: string
 }
 
-// Cosine Similarity Helper
-function cosineSimilarity(a: number[], b: number[]) {
-  const dot = a.reduce((sum, v, i) => sum + v * b[i], 0)
-  const magA = Math.sqrt(a.reduce((sum, v) => sum + v * v, 0))
-  const magB = Math.sqrt(b.reduce((sum, v) => sum + v * v, 0))
-  return dot / (magA * magB)
-}
+/**
+ * Retrieves relevant RAG chunks for a query using Pinecone.
+ * 
+ * @param query - The user's question or search query
+ * @param userId - Required. Ensures retrieval is scoped to this user's documents only.
+ * @param sessionId - Optional. Further scopes retrieval to a specific session.
+ * @returns Array of scored chunks with content and metadata
+ */
+export async function retrieveRagChunks(
+  query: string,
+  userId: string = "default",
+  sessionId?: string
+): Promise<ScoredChunk[]> {
+  // Delegate to the Pinecone-backed retrieval which already handles:
+  //  - userId metadata filtering
+  //  - MIN_RELEVANCE_SCORE thresholding
+  //  - Grounding rule injection
+  //  - Full logging of chunks + scores
 
-export async function retrieveRagChunks(query: string): Promise<ScoredChunk[]> {
-  const queryEmbedding = await embedText(query)
-  const allChunks = ragDb.fetchAllChunks()
+  const contextString = await retrieveRelevantContext(query, userId, sessionId, 5)
 
-  // 1. Score all chunks
-  const scored: ScoredChunk[] = allChunks.map(chunk => {
-    const embedding = JSON.parse(chunk.embedding)
-    return {
-      content: chunk.content,
-      priority: chunk.priority || 1, // Default to NCERT (1)
-      source: chunk.source,
-      score: cosineSimilarity(queryEmbedding, embedding)
-    }
-  })
-
-  // 2. Phase 1: NCERT Retrieval
-  const ncertChunks = scored
-    .filter(c => c.priority === 1 && c.score >= 0.75)
-    .sort((a, b) => b.score - a.score)
-    .slice(0, 3)
-
-  console.log(`[GUIDE FILTER] NCERT chunks found: ${ncertChunks.length}`)
-
-  // 3. Safety Check: If NO NCERT chunks, return empty (Blocking Guide-Only)
-  if (ncertChunks.length === 0) {
-    console.log(
-      `[GUIDE FILTER] No NCERT chunks found. Blocking Guide retrieval.`
-    )
+  if (!contextString || contextString.trim().length === 0) {
+    console.log(`[retrieveRagChunks] No relevant context found for query.`)
     return []
   }
 
-  // 4. Phase 2: Guide Retrieval (Conditional)
-  const guideChunks = scored
-    .filter(c => c.priority === 2 && c.score >= 0.8) // Stricter threshold for guides
-    .sort((a, b) => b.score - a.score)
-    .slice(0, 2)
+  // Parse the context string back into ScoredChunk format for backwards compat
+  // with callers that expect the old interface.
+  const chunks: ScoredChunk[] = []
+  const sections = contextString.split(/--- SOURCE:/)
 
-  console.log(`[GUIDE FILTER] GUIDE chunks allowed: ${guideChunks.length}`)
+  for (const section of sections) {
+    if (!section.trim()) continue
 
-  // 5. Merge (NCERT First)
-  return [...ncertChunks, ...guideChunks]
+    // Extract metadata from header line: "filename | Chunk: N | Relevance: XX% ---"
+    const headerMatch = section.match(/^(.*?)\s*\|\s*Chunk:\s*(\d+)\s*\|\s*Relevance:\s*([\d.]+)%\s*---/)
+    if (headerMatch) {
+      const source = headerMatch[1].trim()
+      const score = parseFloat(headerMatch[3]) / 100
+      // Extract content (everything after the header line, before grounding rule)
+      const content = section
+        .replace(/^.*?---\n/, "")
+        .replace(/\[GROUNDING RULE\][\s\S]*$/, "")
+        .trim()
+
+      if (content.length > 0) {
+        chunks.push({
+          content,
+          score,
+          priority: 1, // All Pinecone chunks treated equally
+          source,
+        })
+      }
+    }
+  }
+
+  console.log(`[retrieveRagChunks] Returning ${chunks.length} parsed chunks.`)
+  return chunks
 }

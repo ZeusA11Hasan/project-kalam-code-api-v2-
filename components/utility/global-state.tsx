@@ -27,6 +27,7 @@ import { AssistantImage } from "@/types/images/assistant-image"
 import { VALID_ENV_KEYS } from "@/types/valid-keys"
 import { useRouter } from "next/navigation"
 import { FC, useEffect, useState } from "react"
+import { useAuthContext } from "@/context/AuthContext"
 
 interface GlobalStateProps {
   children: React.ReactNode
@@ -123,6 +124,9 @@ export const GlobalState: FC<GlobalStateProps> = ({ children }) => {
   const [selectedTools, setSelectedTools] = useState<Tables<"tools">[]>([])
   const [toolInUse, setToolInUse] = useState<string>("none")
 
+  // Use mock auth context (auth temporarily disconnected)
+  const { session } = useAuthContext()
+
   useEffect(() => {
     ;(async () => {
       const profile = await fetchStartingData()
@@ -150,11 +154,9 @@ export const GlobalState: FC<GlobalStateProps> = ({ children }) => {
         setAvailableLocalModels(localModels)
       }
     })()
-  }, [])
+  }, [session])
 
   const fetchStartingData = async () => {
-    const session = (await supabase.auth.getSession()).data.session
-
     if (session) {
       const user = session.user
 

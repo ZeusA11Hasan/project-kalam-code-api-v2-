@@ -1,7 +1,6 @@
 "use client"
 
 import React, { createContext, useContext, useEffect, useState } from "react"
-import { supabase } from "@/lib/supabase/browser-client"
 import { User, Session } from "@supabase/supabase-js"
 
 interface AuthContextType {
@@ -13,52 +12,37 @@ interface AuthContextType {
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined)
 
+// Mock user data for development - auth temporarily disconnected
+const MOCK_USER: User = {
+  id: "mock-user-id-000000000000",
+  app_metadata: {},
+  user_metadata: {
+    email: "demo@student.ai",
+    name: "Demo Student"
+  },
+  aud: "authenticated",
+  created_at: new Date().toISOString(),
+  email: "demo@student.ai",
+  role: "authenticated"
+} as User
+
+const MOCK_SESSION: Session = {
+  access_token: "mock-access-token",
+  refresh_token: "mock-refresh-token",
+  expires_in: 3600,
+  expires_at: Math.floor(Date.now() / 1000) + 3600,
+  token_type: "bearer",
+  user: MOCK_USER
+} as Session
+
 export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
-  const [user, setUser] = useState<User | null>(null)
-  const [session, setSession] = useState<Session | null>(null)
-  const [isLoading, setIsLoading] = useState(true)
-
-  useEffect(() => {
-    // 1. Initial Session Check
-    const initAuth = async () => {
-      try {
-        const {
-          data: { session }
-        } = await supabase.auth.getSession()
-        setSession(session)
-        setUser(session?.user ?? null)
-      } catch (error) {
-        console.error("Error fetching session:", error)
-      } finally {
-        setIsLoading(false)
-      }
-    }
-
-    initAuth()
-
-    // 2. Listen for Auth State Changes
-    const {
-      data: { subscription }
-    } = supabase.auth.onAuthStateChange((_event, session) => {
-      setSession(session)
-      setUser(session?.user ?? null)
-      setIsLoading(false)
-    })
-
-    return () => {
-      subscription.unsubscribe()
-    }
-  }, [])
+  const [user] = useState<User | null>(MOCK_USER)
+  const [session] = useState<Session | null>(MOCK_SESSION)
+  const [isLoading] = useState(false)
 
   const signOut = async () => {
-    setIsLoading(true)
-    try {
-      await supabase.auth.signOut()
-    } catch (error) {
-      console.error("Error signing out:", error)
-    } finally {
-      setIsLoading(false)
-    }
+    // Auth temporarily disconnected - signOut does nothing
+    console.log("Sign out is disabled (auth temporarily disconnected)")
   }
 
   return (

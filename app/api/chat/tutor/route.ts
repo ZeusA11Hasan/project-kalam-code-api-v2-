@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server"
 import { studentDb, type StudentProfile } from "@/lib/db/studentProfile"
 import { chatWithSarvam } from "@/lib/llm/sarvamClient"
 import { chatDb } from "@/lib/db/chatHistory"
+import { retrieveRelevantContext } from "@/lib/rag"
 
 export const runtime = "nodejs"
 
@@ -61,6 +62,20 @@ export async function POST(req: NextRequest) {
 
     // 1) Logic to determine the core query
     let userQuery = question || (messages && messages.length > 0 ? messages[messages.length - 1].content : "Hello")
+
+    let rawSearchQuery = userQuery
+    if (userQuery.includes("User question: ")) {
+       const match = userQuery.match(/User question: (.*?)\n\nFile content:/)
+       if (match && match[1]) {
+           rawSearchQuery = match[1]
+       }
+    }
+
+    // --- RAG INTEGRATION (Retrieval) ---
+    const topChunks = await retrieveRelevantContext(rawSearchQuery, studentId)
+    if (topChunks) {
+      userQuery = `${userQuery}\n\nRelevant Semantic File Context:\n${topChunks}`
+    }
 
     // MODE OVERRIDE: If review mode, use the code as the query
     if (mode === "review" && code) {
@@ -181,6 +196,8 @@ You MUST return a valid JSON object containing:
     } else {
       finalSystemPrompt += `\n\nLanguage Mode: ${languageMode}\nYOU MUST FOLLOW THIS STRICTLY.`;
     }
+
+    finalSystemPrompt += `\n\nYou are an AI tutor. Use the retrieved file context perfectly to answer the student. Focus heavily on explaining it if context is provided.`;
 
     const promptWithRules = `${finalSystemPrompt}\n\nREMEMBER: RETURN ONLY VALID JSON. No markdown backticks.`
 

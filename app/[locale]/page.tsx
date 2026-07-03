@@ -178,6 +178,7 @@ export default function HomePage() {
   ]
   const [thinkingIndex, setThinkingIndex] = useState(0)
   const [isAILoading, setIsAILoading] = useState(false)
+  const [statusMessage, setStatusMessage] = useState<string>("Agent is thinking...")
   const [isShareOpen, setIsShareOpen] = useState(false)
   const [isIDEHovered, setIsIDEHovered] = useState(false)
   const [ideLanguage, setIdeLanguage] = useState<"python" | "sql">("python")
@@ -599,16 +600,64 @@ export default function HomePage() {
       router.push("/login")
       return
     }
+
+    let attachedFiles: File[] = []
+    let overrideLangCode: string | undefined
+    if (Array.isArray(filesOrLangCode)) {
+      attachedFiles = filesOrLangCode
+    } else if (typeof filesOrLangCode === "string") {
+      overrideLangCode = filesOrLangCode
+    }
+
     const trimmedMessage = message.trim()
-    if (!trimmedMessage || isAILoading) return
+    if ((!trimmedMessage && attachedFiles.length === 0) || isAILoading) return
 
     // Set loading immediately to block duplicate sends
     setIsAILoading(true)
-    console.log("Message send:", trimmedMessage)
+    setStatusMessage(attachedFiles.length > 0 ? "Processing attached files..." : "Agent is thinking...")
+    console.log("Message send:", trimmedMessage || "[File Upload]")
+
+    let finalMessageContent = trimmedMessage
+    if (attachedFiles.length > 0) {
+      try {
+        let allFileContexts = ""
+        for (const file of attachedFiles) {
+          const formData = new FormData()
+          formData.append("file", file)
+
+          const uploadRes = await fetch("/api/upload", {
+            method: "POST",
+            body: formData
+          })
+
+          if (!uploadRes.ok) {
+            console.error("Failed to upload file")
+            continue
+          }
+
+          const { url, type, name, context } = await uploadRes.json()
+          
+          console.log(`--- DEBUG AI UPLOADED FILE (${name}) ---`)
+          console.log(`URL: ${url}`)
+          console.log(`Extracted Context Preview:`, context.substring(0, Math.min(context.length, 500)))
+
+          allFileContexts += `\n[Filename: ${name}]\n${context}\n`
+        }
+
+        finalMessageContent = `User question: ${trimmedMessage || "Explain this file"}\n\nFile content:\n${allFileContexts}`
+        console.log("--- FINAL PAYLOAD SENT TO AI ---")
+        console.log(finalMessageContent)
+        
+        setStatusMessage("Reading files & thinking...")
+
+      } catch (err) {
+        console.error("File upload error:", err)
+      }
+    }
 
     const newMessage: Message = {
       id: Date.now().toString(),
-      content: trimmedMessage,
+      content: finalMessageContent.trim(),
       role: "user",
       timestamp: new Date(),
       type: audioUrl ? "voice" : "text",
@@ -624,8 +673,6 @@ export default function HomePage() {
       setIsChatMode(true)
     }
 
-    const overrideLangCode =
-      typeof filesOrLangCode === "string" ? filesOrLangCode : undefined
     const langToPass = overrideLangCode || detectedLanguage
     await processAICall([...messages, newMessage], langToPass)
   }
@@ -1200,6 +1247,11 @@ export default function HomePage() {
                             abortControllerRef.current?.abort()
                             webSpeech.stopSpeaking()
                           }}
+                          languageMode={webSpeech.language === "ta-IN" ? "mixed" : "english"}
+                          onToggleLanguageMode={() => {
+                            const nextLang = webSpeech.language === "ta-IN" ? "en-IN" : "ta-IN"
+                            webSpeech.setLanguage(nextLang)
+                          }}
                           placeholder="Type a subject or paste a problem..."
                           className="shadow-[0_40px_100px_-20px_rgba(0,0,0,0.8)]"
                         />
@@ -1572,7 +1624,7 @@ export default function HomePage() {
                                               />
                                             </div>
                                             <span className="font-outfit text-[12px] font-semibold uppercase tracking-widest text-white/70">
-                                              Agent is thinking...
+                                              {statusMessage}
                                             </span>
                                           </div>
                                         </div>
@@ -1648,6 +1700,11 @@ export default function HomePage() {
                                   tts.stopSpeaking()
                                 }}
                                 placeholder="Type your message..."
+                                languageMode={webSpeech.language === "ta-IN" ? "mixed" : "english"}
+                                onToggleLanguageMode={() => {
+                                  const nextLang = webSpeech.language === "ta-IN" ? "en-IN" : "ta-IN"
+                                  webSpeech.setLanguage(nextLang)
+                                }}
                               />
                             </div>
                           </div>

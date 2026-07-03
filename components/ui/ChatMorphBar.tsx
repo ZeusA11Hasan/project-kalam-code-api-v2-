@@ -11,9 +11,12 @@ import {
   Mic,
   MicOff,
   Phone,
+  Video,
+  FileText,
   Users
 } from "lucide-react"
 import { AudioWaveVisualizer } from "./AudioWaveVisualizer"
+import { LanguageToggleButton } from "./LanguageToggleButton"
 import gsap from "gsap"
 import { useGSAP } from "@gsap/react"
 
@@ -61,6 +64,9 @@ export interface ChatMorphBarProps {
   interimTranscript?: string
   mediaStream?: MediaStream | null
   audioElement?: HTMLAudioElement | null
+  // Language Support
+  languageMode?: "mixed" | "english"
+  onToggleLanguageMode?: () => void
 }
 
 export const ChatMorphBar = React.forwardRef<HTMLDivElement, ChatMorphBarProps>(
@@ -79,7 +85,9 @@ export const ChatMorphBar = React.forwardRef<HTMLDivElement, ChatMorphBarProps>(
       className,
       interimTranscript,
       mediaStream,
-      audioElement
+      audioElement,
+      languageMode = "mixed",
+      onToggleLanguageMode
     } = props
 
     const [input, setInput] = useState("")
@@ -286,14 +294,28 @@ export const ChatMorphBar = React.forwardRef<HTMLDivElement, ChatMorphBarProps>(
 
     const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
       const selectedFiles = Array.from(e.target.files || [])
-      const validImages = selectedFiles.filter(f => f.type.startsWith("image/"))
-      if (validImages.length > 0) {
-        setFiles(prev => [...prev, ...validImages])
-        validImages.forEach(file => {
-          const reader = new FileReader()
-          reader.onload = e =>
-            setPreviews(prev => [...prev, e.target?.result as string])
-          reader.readAsDataURL(file)
+      const allowedTypes = ["application/pdf", "text/plain"]
+      const MAX_SIZE = 10 * 1024 * 1024 // 10MB
+
+      const validFiles = selectedFiles.filter(f => {
+        if (f.size > MAX_SIZE) {
+          alert(`File ${f.name} is too large. Limit is 10MB.`)
+          return false
+        }
+        return f.type.startsWith("image/") || allowedTypes.includes(f.type) || f.name.endsWith(".pdf") || f.name.endsWith(".txt")
+      })
+      
+      if (validFiles.length > 0) {
+        setFiles(prev => [...prev, ...validFiles])
+        validFiles.forEach(file => {
+          if (file.type.startsWith("image/")) {
+            const reader = new FileReader()
+            reader.onload = e =>
+              setPreviews(prev => [...prev, e.target?.result as string])
+            reader.readAsDataURL(file)
+          } else {
+             setPreviews(prev => [...prev, `document:${file.name}`])
+          }
         })
       }
     }
@@ -328,7 +350,7 @@ export const ChatMorphBar = React.forwardRef<HTMLDivElement, ChatMorphBarProps>(
           <div
             ref={chatRef}
             className={cn(
-              "relative flex flex-col rounded-2xl border border-white/[0.02] p-2 backdrop-blur-2xl transition-shadow duration-500 md:rounded-[2rem] md:px-6 md:py-4 lg:rounded-[2.5rem] lg:p-2",
+              "relative flex flex-col rounded-2xl border border-white/[0.02] p-3 backdrop-blur-2xl transition-shadow duration-500 md:rounded-[2rem] md:px-6 md:py-4 lg:rounded-[2.5rem] lg:px-4 lg:py-3",
               isFocused
                 ? "shadow-[inset_-2px_-2px_6px_rgba(255,255,255,0.02),inset_2px_2px_6px_rgba(0,0,0,0.7)]"
                 : "shadow-[-6px_-6px_14px_rgba(255,255,255,0.02),6px_6px_14px_rgba(0,0,0,0.6)]"
@@ -354,13 +376,22 @@ export const ChatMorphBar = React.forwardRef<HTMLDivElement, ChatMorphBarProps>(
                       layout
                       initial={{ scale: 0.8, opacity: 0 }}
                       animate={{ scale: 1, opacity: 1 }}
-                      className="group relative size-16 overflow-hidden rounded-2xl border border-white/10"
+                      className="group relative flex size-16 items-center justify-center overflow-hidden rounded-2xl border border-white/10 bg-white/5"
                     >
-                      <img
-                        src={src}
-                        className="size-full object-cover"
-                        alt="preview"
-                      />
+                      {src.startsWith("document:") ? (
+                        <div className="flex flex-col items-center justify-center gap-1 p-1">
+                          <FileText size={20} className="text-white/60" />
+                          <span className="w-full truncate px-1 text-center text-[8px] text-white/50">
+                            {src.split("document:")[1]}
+                          </span>
+                        </div>
+                      ) : (
+                        <img
+                          src={src}
+                          className="size-full object-cover"
+                          alt="preview"
+                        />
+                      )}
                       <button
                         onClick={() => removeFile(idx)}
                         className="absolute inset-0 flex items-center justify-center bg-black/40 opacity-0 transition-opacity group-hover:opacity-100"
@@ -374,14 +405,14 @@ export const ChatMorphBar = React.forwardRef<HTMLDivElement, ChatMorphBarProps>(
             </AnimatePresence>
 
             {/* Input row — tablet: py-4 px-6 breathing room; desktop unchanged */}
-            <div className="flex items-end gap-1.5 px-1 py-0.5 sm:gap-2 sm:px-2 md:gap-4 md:p-0 lg:gap-2 lg:py-1">
+            <div className="flex items-center gap-2 px-1 sm:gap-3 md:gap-4 md:p-0">
               {/* Attach */}
-              <div className="mb-1 flex shrink-0 items-center">
+              <div className="flex shrink-0 items-center">
                 <input
                   ref={fileInputRef}
                   type="file"
                   className="hidden"
-                  accept="image/*"
+                  accept="image/*,.pdf,.txt"
                   multiple
                   onChange={handleFileChange}
                 />
@@ -411,7 +442,7 @@ export const ChatMorphBar = React.forwardRef<HTMLDivElement, ChatMorphBarProps>(
               </div>
 
               {/* Right action button — responsive size for tablet */}
-              <div className="mb-1 flex shrink-0 items-center">
+              <div className="flex shrink-0 items-center gap-2">
                 <motion.button
                   key="right-btn"
                   layout
@@ -438,6 +469,17 @@ export const ChatMorphBar = React.forwardRef<HTMLDivElement, ChatMorphBarProps>(
                     <Mic className="size-5 shrink-0 md:size-5" />
                   )}
                 </motion.button>
+
+                {/* Language Toggle Button - Preserved */}
+                {onToggleLanguageMode && (
+                  <div className="flex shrink-0 items-center">
+                    <LanguageToggleButton
+                      language={languageMode}
+                      onToggle={onToggleLanguageMode}
+                      size="md"
+                    />
+                  </div>
+                )}
               </div>
             </div>
           </div>

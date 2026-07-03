@@ -1,33 +1,55 @@
 import { NextResponse } from "next/server"
-import { embedText } from "@/lib/rag/embed"
-import { addVector } from "@/lib/rag/localVectorDB"
+import { indexDocumentToPinecone } from "@/lib/rag"
+
+// Removed: localVectorDB — replaced entirely by Pinecone via indexDocumentToPinecone.
+// This endpoint now accepts pre-chunked text segments and indexes them into Pinecone
+// with the caller-supplied userId so retrieval can be filtered per-user.
 
 export const runtime = "nodejs"
 
 export async function POST(req: Request) {
   try {
-    const { chunks } = await req.json()
-    // chunks = string[] (already chunked text)
+    const body = await req.json()
+    const { chunks, filename, userId, sessionId } = body
 
-    if (!chunks || !Array.isArray(chunks)) {
+    if (!chunks || !Array.isArray(chunks) || chunks.length === 0) {
       return NextResponse.json(
-        { error: "Invalid chunks format" },
+        { error: "Missing or invalid 'chunks' array in request body." },
         { status: 400 }
       )
     }
 
-    console.log(`[RAG INGEST] Processing ${chunks.length} chunks...`)
-
-    for (const chunk of chunks) {
-      if (typeof chunk === "string" && chunk.trim().length > 0) {
-        const embedding = await embedText(chunk)
-        addVector(chunk, embedding)
-      }
+    if (!userId) {
+      return NextResponse.json(
+        { error: "Missing 'userId'. All chunks must be scoped to a user." },
+        { status: 400 }
+      )
     }
 
-    console.log(`[RAG INGEST] Successfully stored ${chunks.length} vectors.`)
+    const resolvedFilename = filename || "unknown_file"
 
-    return NextResponse.json({ status: "stored", count: chunks.length })
+    console.log(`[RAG INGEST] Received ${chunks.length} chunks for file "${resolvedFilename}" (user: ${userId})`)
+
+    // Join all chunks into a single text blob so indexDocumentToPinecone
+    // applies its own overlap-aware chunker for optimal semantic retrieval.
+    const fullText = chunks
+      .filter((c: any) => typeof c === "string" && c.trim().length > 0)
+      .join("\n\n")
+
+    if (fullText.trim().length === 0) {
+      return NextResponse.json({ error: "All provided chunks were empty." }, { status: 400 })
+    }
+
+    await indexDocumentToPinecone(fullText, resolvedFilename, userId, sessionId)
+
+    console.log(`[RAG INGEST] Pinecone indexing complete for "${resolvedFilename}".`)
+
+    return NextResponse.json({
+      status: "indexed",
+      filename: resolvedFilename,
+      userId,
+      chunkCount: chunks.length,
+    })
   } catch (error: any) {
     console.error("[RAG INGEST] Error:", error)
     return NextResponse.json({ error: error.message }, { status: 500 })
